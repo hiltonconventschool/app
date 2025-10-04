@@ -25,32 +25,27 @@ serve(async (req) => {
       Deno.env.get("PROJECT_SERVICE_ROLE_KEY") ?? ""
     );
 
-    // Create user without a password. Supabase will handle sending an invitation.
-    const { data, error } = await supabaseAdmin.auth.admin.createUser({
-      email,
-      email_confirm: true, // Auto-confirm the email to allow immediate login after password set
-      user_metadata,
+    // Invite the user by email. This creates an auth user and sends an invitation email
+    // for them to set their password.
+    const { data, error } = await supabaseAdmin.auth.admin.inviteUserByEmail(email, {
+      data: user_metadata,
     });
 
     if (error) {
+      console.error("Supabase invite error:", error);
+      // Handle case where user already exists
+      if (error.message.includes('already registered')) {
+         return new Response(JSON.stringify({ error: "This email is already in use by another account." }), {
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+          status: 409, // Conflict
+        });
+      }
       throw new Error(error.message);
     }
     
     if (!data.user) {
         throw new Error("User creation did not return a user object.");
     }
-
-    // Now, generate the password reset link (which acts as a setup link)
-    const { data: resetData, error: resetError } = await supabaseAdmin.auth.admin.generateLink({
-      type: 'magiclink',
-      email: email,
-    });
-
-    if (resetError) {
-      // If this fails, we should still return the user, but log the error
-      console.error('Failed to generate magic link for new user:', resetError.message);
-    }
-
 
     return new Response(JSON.stringify({ user: data.user }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },

@@ -10,4 +10,6 @@ Want to deploy?
 │  └─ npm run quick-deploy ⚡
 │
 └─ Just test, don't deploy?
-   └─ npm run deploy-prep ✅
+   └─ n
+   pm run 
+   deploy-prep ✅

@@ -1,3 +1,4 @@
+
 'use server'
 
 import { createClient } from "@/lib/supabase/server";
@@ -31,7 +32,6 @@ export const addTeacher = async (formData: FormData) => {
     const teacherData = Object.fromEntries(formData.entries());
 
     try {
-        // Validate required fields before creating auth user
         const requiredFields = ['name', 'email', 'dob', 'father_name', 'mother_name', 'phone_number', 'address', 'role', 'subject', 'joining_date'];
         const missingFields = requiredFields.filter(field => !cleanValue(teacherData[field]));
         
@@ -39,13 +39,11 @@ export const addTeacher = async (formData: FormData) => {
             throw new Error(`Missing required fields: ${missingFields.join(', ')}`);
         }
 
-        // Validate email format
         const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
         if (!emailRegex.test(teacherData.email as string)) {
             throw new Error('Invalid email format');
         }
 
-        // Call Edge function to create user without a password
         const { data: functionData, error: functionError } = await supabase.functions.invoke('create-user', {
             body: {
                 email: (teacherData.email as string).toLowerCase().trim(),
@@ -69,52 +67,17 @@ export const addTeacher = async (formData: FormData) => {
 
         const employee_id = generateEmployeeId(10);
         
-        // Correctly parse array and json fields from FormData
-        let qualifications = [];
-        let classes_taught = [];
         let bank_account = null;
-
-        try {
-            qualifications = teacherData.qualifications ? JSON.parse(teacherData.qualifications as string) : [];
-            if (!Array.isArray(qualifications)) qualifications = [];
-        } catch (e) {
-            console.warn('Failed to parse qualifications:', e);
-            qualifications = [];
-        }
-
-        try {
-            classes_taught = teacherData.classes_taught ? JSON.parse(teacherData.classes_taught as string) : [];
-            if (!Array.isArray(classes_taught)) classes_taught = [];
-        } catch (e) {
-            console.warn('Failed to parse classes_taught:', e);
-            classes_taught = [];
-        }
-
         try {
             if (teacherData.bank_account) {
-                const parsed = JSON.parse(teacherData.bank_account as string);
-                // Only include bank_account if it has actual values
-                const hasValues = Object.values(parsed).some(v => v !== null && v !== undefined && v !== '');
-                bank_account = hasValues ? parsed : null;
+                 const parsed = JSON.parse(teacherData.bank_account as string);
+                 const hasValues = Object.values(parsed).some(v => v !== null && v !== undefined && v !== '');
+                 bank_account = hasValues ? parsed : null;
             }
-        } catch (e) {
-            console.warn('Failed to parse bank_account:', e);
-            bank_account = null;
-        }
-        
-        // Format the joining_date to match the TEXT column type 'dd/MM/yyyy'
-        let formattedJoiningDate;
-        try {
-            const joiningDate = new Date(teacherData.joining_date as string);
-            if (isNaN(joiningDate.getTime())) {
-                throw new Error('Invalid joining date');
-            }
-            formattedJoiningDate = format(joiningDate, 'dd/MM/yyyy');
-        } catch (e) {
-            throw new Error('Invalid joining_date format. Please provide a valid date.');
+        } catch(e) {
+            console.warn('Could not parse bank account details');
         }
 
-        // Build finalTeacherData with only the core required fields first
         const finalTeacherData: any = {
             employee_id: employee_id,
             auth_uid: user.id,
@@ -127,34 +90,17 @@ export const addTeacher = async (formData: FormData) => {
             address: cleanValue(teacherData.address),
             role: cleanValue(teacherData.role),
             subject: cleanValue(teacherData.subject),
-            joining_date: formattedJoiningDate,
+            joining_date: cleanValue(teacherData.joining_date),
+            photo_url: cleanValue(teacherData.photo_url),
+            gender: cleanValue(teacherData.gender),
+            qualifications: teacherData.qualifications ? JSON.parse(teacherData.qualifications as string) : null,
+            class_teacher_of: cleanValue(teacherData.class_teacher_of),
+            classes_taught: teacherData.classes_taught ? JSON.parse(teacherData.classes_taught as string) : [],
+            work_experience: cleanValue(teacherData.work_experience),
+            bank_account: bank_account,
+             aadhar_number: cleanValue(teacherData.aadhar_number),
+            pan_number: cleanValue(teacherData.pan_number),
         };
-
-        // Add optional fields only if they have values
-        if (cleanValue(teacherData.photo_url)) {
-            finalTeacherData.photo_url = cleanValue(teacherData.photo_url);
-        }
-        if (cleanValue(teacherData.gender)) {
-            finalTeacherData.gender = cleanValue(teacherData.gender);
-        }
-        if (qualifications.length > 0) {
-            finalTeacherData.qualifications = qualifications;
-        }
-        if (cleanValue(teacherData.class_teacher_of)) {
-            finalTeacherData.class_teacher_of = cleanValue(teacherData.class_teacher_of);
-        }
-        if (classes_taught.length > 0) {
-            finalTeacherData.classes_taught = classes_taught;
-        }
-        if (cleanValue(teacherData.work_experience)) {
-            finalTeacherData.work_experience = cleanValue(teacherData.work_experience);
-        }
-        if (bank_account) {
-            finalTeacherData.bank_account = bank_account;
-        }
-
-        // Log the data being inserted for debugging
-        console.log('Inserting teacher data:', JSON.stringify(finalTeacherData, null, 2));
 
         const { data: insertedData, error: dbError } = await supabase
             .from(TEACHERS_COLLECTION)
@@ -163,32 +109,14 @@ export const addTeacher = async (formData: FormData) => {
 
         if (dbError) {
             console.error('Database insert error:', JSON.stringify(dbError, null, 2));
-            console.error('Error code:', dbError.code);
-            console.error('Error message:', dbError.message);
-            console.error('Error details:', dbError.details);
-            console.error('Error hint:', dbError.hint);
-            
-            // Delete the auth user that was just created
             await supabase.functions.invoke('delete-user', { body: { uid: user.id } });
-            
             throw new Error(`Database error: ${dbError.message || 'Failed to insert teacher'}`);
         }
 
-        console.log('Teacher added successfully:', insertedData);
         return { success: true, data: insertedData };
 
     } catch (e: any) {
         console.error('Error in addTeacher:', e);
-        
-        // If user was created, try to delete it
-        if (e.user?.id) {
-            try {
-                await supabase.functions.invoke('delete-user', { body: { uid: e.user.id } });
-            } catch (deleteError) {
-                console.error('Failed to cleanup auth user:', deleteError);
-            }
-        }
-        
         throw new Error(e.message || 'Failed to add teacher');
     }
 };
